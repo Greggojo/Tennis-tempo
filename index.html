@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Tennis-Analyse Pro</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:auto;padding:12px;max-width:1100px}
+canvas{width:100%;touch-action:none;background:#000;border-radius:8px;display:block}
+button,input,select{font:inherit;padding:8px 10px;margin:3px 2px}
+.row{display:flex;flex-wrap:wrap;gap:12px}.row>*{flex:1;min-width:260px}
+table{width:100%;border-collapse:collapse}td,th{padding:4px;border-bottom:1px solid #8884;text-align:right}
+td:first-child,th:first-child{text-align:left}
+.card{border:1px solid #8886;border-radius:8px;padding:8px;margin:8px 0}
+.on{outline:3px solid #fc0}
+</style></head><body>
+<h2>🎾 Tennis-Analyse Pro</h2>
+<p>Alles läuft lokal im Browser (am besten Chrome am Laptop), das Video wird nicht hochgeladen.</p>
+<input type="file" id="f" accept="video/*">
+<video id="v" playsinline muted style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none"></video>
+<div id="s1" hidden>
+ <div class="card"><b>1. Linien setzen</b> – Bild mit gut sichtbaren Linien suchen:
+  <input type="range" id="sl" style="width:100%" value="0" min="0" step="0.1">
+  <div id="lb"></div>
+  <small>Linie wählen, 2 Punkte irgendwo auf der Linie antippen/klicken. Ecken dürfen außerhalb des Bildes liegen. Punkte sind verschiebbar.</small></div>
+ <canvas id="c"></canvas>
+ <div class="card"><b>2. Start</b><br>
+  <label>Von <input id="t0" type="number" value="0" style="width:5em"> bis <input id="t1" type="number" style="width:5em"> Sek.</label>
+  <label><input type="checkbox" id="sg"> Einzel-Seitenlinien gewählt (sonst Doppel)</label><br>
+  <label>Tempo-Korrektur % <input id="cf" type="number" value="0" style="width:4em"></label>
+  <label>Suchlauf <select id="pr"><option value="1" selected>1x (genauer)</option><option value="2">2x (schneller)</option></select></label><br>
+  <button id="go">Analyse + Video erstellen</button>
+  <div id="st"></div><progress id="pg" value="0" max="1" style="width:100%"></progress>
+  <small>Es gibt zwei Durchläufe: erst Suchen/Messen, dann Video aufnehmen (in Echtzeit, nur die Ballwechsel). Tab offen lassen, Display an.</small></div>
+</div>
+<div id="res"></div>
+<script>
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),g=c.getContext('2d',{willReadFrequently:true});
+const CW=10.97,CWS=8.23,CL=23.77,NET=11.885,INSET=1.37;
+const names=['Nahe Grundlinie','Ferne Grundlinie','Linke Seitenlinie','Rechte Seitenlinie'],cols=['#f44','#4af','#4f4','#fa0'];
+let L=[[],[],[],[]],act=0,drag=null,W,Hh;
+const seek=t=>new Promise(r=>{v.onseeked=()=>{v.onseeked=null;r()};v.currentTime=t});
+$('f').onchange=e=>{const f=e.target.files[0];if(f)v.src=URL.createObjectURL(f)};
+v.onloadedmetadata=()=>{const S=Math.min(1,1280/v.videoWidth);W=Math.round(v.videoWidth*S);Hh=Math.round(v.videoHeight*S);
+ c.width=W;c.height=Hh;$('sl').max=v.duration;$('t1').value=Math.floor(v.duration);$('s1').hidden=false;v.onseeked=draw;v.currentTime=0.1};
+$('sl').oninput=e=>{v.currentTime=+e.target.value};
+function buttons(){const b=$('lb');b.innerHTML='';names.forEach((n,i)=>{const e=document.createElement('button');
+ e.textContent=(i+1)+' '+n;e.style.borderColor=cols[i];if(i==act)e.className='on';e.onclick=()=>{act=i;buttons()};b.appendChild(e)});
+ const r=document.createElement('button');r.textContent='Zurücksetzen';r.onclick=()=>{L=[[],[],[],[]];act=0;buttons();draw()};b.appendChild(r)}
+buttons();
+function draw(){g.drawImage(v,0,0,W,Hh);g.lineWidth=2;g.font='16px sans-serif';
+ L.forEach((l,i)=>{g.strokeStyle=g.fillStyle=cols[i];
+  if(l.length==2){const dx=l[1][0]-l[0][0],dy=l[1][1]-l[0][1];g.beginPath();g.moveTo(l[0][0]-dx*30,l[0][1]-dy*30);g.lineTo(l[0][0]+dx*30,l[0][1]+dy*30);g.stroke()}
+  l.forEach(p=>{g.beginPath();g.arc(p[0],p[1],7,0,7);g.fill()});if(l[0])g.fillText(i+1,l[0][0]+10,l[0][1]-10)})}
+const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*Hh/r.height]};
+c.onpointerdown=e=>{const p=pos(e),th=30*W/c.getBoundingClientRect().width;let best=null,bd=th;
+ L.forEach(l=>l.forEach(q=>{const d=Math.hypot(q[0]-p[0],q[1]-p[1]);if(d<bd){bd=d;best=q}}));
+ if(!best){const l=L[act];if(l.length<2){best=p;l.push(p)}else{best=Math.hypot(l[0][0]-p[0],l[0][1]-p[1])<Math.hypot(l[1][0]-p[0],l[1][1]-p[1])?l[0]:l[1];best[0]=p[0];best[1]=p[1]}}
+ drag=best;c.setPointerCapture(e.pointerId);draw()};
+c.onpointermove=e=>{if(drag){const p=pos(e);drag[0]=p[0];drag[1]=p[1];draw()}};
+c.onpointerup=()=>drag=null;
+
+// ---- Geometrie ----
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const hl=l=>cross([l[0][0],l[0][1],1],[l[1][0],l[1][1],1]);
+const isect=(a,b)=>{const p=cross(hl(a),hl(b));return[p[0]/p[2],p[1]/p[2]]};
+function homog(src,dst){const A=[],B=[];
+ for(let i=0;i<4;i++){const[X,Y]=src[i],[U,V]=dst[i];A.push([X,Y,1,0,0,0,-U*X,-U*Y]);B.push(U);A.push([0,0,0,X,Y,1,-V*X,-V*Y]);B.push(V)}
+ for(let i=0;i<8;i++){let m=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;
+  [A[i],A[m]]=[A[m],A[i]];[B[i],B[m]]=[B[m],B[i]];
+  for(let r=0;r<8;r++)if(r!=i){const f=A[r][i]/A[i][i];for(let k=i;k<8;k++)A[r][k]-=f*A[i][k];B[r]-=f*B[i]}}
+ return B.map((b,i)=>b/A[i][i])}
+const ap=(h,X,Y)=>{const w=h[6]*X+h[7]*Y+1;return[(h[0]*X+h[1]*Y+h[2])/w,(h[3]*X+h[4]*Y+h[5])/w]};
+
+// ---- Ballerkennung ----
+function cluster(cand){const set=new Set(cand),out=[];
+ for(const s of cand){if(!set.has(s))continue;set.delete(s);const st=[s];let n=0,sx=0,sy=0,x0=1e9,x1=-1,y0=1e9,y1=-1;
+  while(st.length){const q=st.pop(),qx=q%W,qy=(q/W)|0;n++;sx+=qx;sy+=qy;x0=Math.min(x0,qx);x1=Math.max(x1,qx);y0=Math.min(y0,qy);y1=Math.max(y1,qy);
+   for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){const k=(qy+dy)*W+qx+dx;if(set.has(k)){set.delete(k);st.push(k)}}}
+  const bw=x1-x0+1,bh=y1-y0+1;
+  if(n>=4&&n<=220&&Math.max(bw,bh)<=26&&bw/bh<3.5&&bh/bw<3.5)out.push([sx/n,sy/n,n])}
+ return out}
+function clean(tr){const o=[];for(let i=0;i<tr.length;i++){const p=tr[i],a=tr[i-1],b=tr[i+1];
+ if(a&&b&&b.t-a.t<0.2&&Math.hypot(p.x-(a.x+b.x)/2,p.y-(a.y+b.y)/2)>30)continue;o.push(p)}return o}
+
+async function pass1(h,cs,t0,t1,rate){
+ const xs=cs.map(p=>p[0]),ys=cs.map(p=>p[1]),bw=Math.max(...xs)-Math.min(...xs),bh=Math.max(...ys)-Math.min(...ys);
+ const X0=Math.max(0,Math.floor(Math.min(...xs)-.12*bw)),X1=Math.min(W-1,Math.ceil(Math.max(...xs)+.12*bw));
+ const Y0=Math.max(0,Math.floor(Math.min(...ys)-.8*bh)),Y1=Math.min(Hh-1,Math.ceil(Math.max(...ys)+.1*bh));
+ await seek(t0);const gp=new Uint8Array(W*Hh),tr=[];let last=null,lt=0,vel=[0,0],have=false,pend=null;
+ v.playbackRate=rate;await v.play();
+ await new Promise(done=>{const cb=(now,md)=>{const t=md.mediaTime;
+  if(t>=t1||v.ended){v.pause();return done()}
+  g.drawImage(v,0,0,W,Hh);const d=g.getImageData(0,0,W,Hh).data,cand=[];
+  for(let y=Y0;y<=Y1;y++)for(let x=X0,i=y*W+X0,p=i*4;x<=X1;x++,i++,p+=4){const r=d[p],gg=d[p+1],b=d[p+2],gr=(r+gg+b)/3|0;
+   if(have&&Math.abs(gr-gp[i])>20&&gg>110&&r>80&&gg>=r*.85&&b<gg*.65)cand.push(i);gp[i]=gr}
+  have=true;const bl=cluster(cand);
+  if(last&&t-lt>0.3){last=null;vel=[0,0]}
+  const near=(p,dt)=>{let best=null,bd=60+900*dt;for(const q of bl){const dd=Math.hypot(q[0]-p[0],q[1]-p[1]);if(dd<bd){bd=dd;best=q}}return best};
+  if(last){const dt=t-lt,q=near([last[0]+vel[0]*dt,last[1]+vel[1]*dt],dt);
+   if(q){vel=[(q[0]-last[0])/dt,(q[1]-last[1])/dt];last=q;lt=t;tr.push({t,x:q[0],y:q[1]})}}
+  else if(pend&&t-pend.t<0.2){const q=near(pend.p,t-pend.t);
+   if(q&&Math.hypot(q[0]-pend.p[0],q[1]-pend.p[1])>2){const dt=t-pend.t;tr.push({t:pend.t,x:pend.p[0],y:pend.p[1]},{t,x:q[0],y:q[1]});
+    vel=[(q[0]-pend.p[0])/dt,(q[1]-pend.p[1])/dt];last=q;lt=t;pend=null}
+   else pend=bl.length?{p:bl.reduce((a,b)=>b[2]>a[2]?b:a),t}:pend}
+  else pend=bl.length?{p:bl.reduce((a,b)=>b[2]>a[2]?b:a),t}:null;
+  g.lineCap='round';
+  for(let i=Math.max(1,tr.length-18);i<tr.length;i++){if(tr[i].t-tr[i-1].t>0.15)continue;const a=1-(t-tr[i].t)/0.5;if(a<=0)continue;
+   g.strokeStyle='rgba(255,220,0,'+a+')';g.lineWidth=2+6*a;g.beginPath();g.moveTo(tr[i-1].x,tr[i-1].y);g.lineTo(tr[i].x,tr[i].y);g.stroke()}
+  $('pg').value=(t-t0)/(t1-t0);$('st').textContent='Suchlauf: '+Math.round(100*(t-t0)/(t1-t0))+' % – '+tr.length+' Ballpunkte';
+  v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb)});
+ return clean(tr)}
+
+// ---- Auswertung ----
+function runs(sg,m){let ch=1;
+ while(ch){ch=0;let a=0;for(let i=1;i<=sg.length;i++)if(i==sg.length||sg[i]!=sg[a]){if(i-a<m&&a>0){for(let k=a;k<i;k++)sg[k]=sg[a-1];ch=1;break}a=i}}
+ const r=[];let a=0;for(let i=1;i<=sg.length;i++)if(i==sg.length||sg[i]!=sg[a]){r.push([a,i]);a=i}return r}
+function analyse(tr,h,cf,wd){
+ const P=tr.map(p=>ap(h,p.x,p.y)),shots=[],rals=[],segs=[];let s=0;
+ for(let i=1;i<=tr.length;i++)if(i==tr.length||tr[i].t-tr[i-1].t>3){if(i-s>=12)segs.push([s,i]);s=i}
+ for(const[s0,e0]of segs){const n=e0-s0,sg=[],ri=rals.length;rals.push({a:tr[s0].t,b:tr[e0-1].t,n:0});
+  for(let i=0;i<n;i++){const a=Math.max(0,i-2),b=Math.min(n-1,i+2);sg.push(P[s0+b][1]-P[s0+a][1]>=0?1:-1)}
+  for(const[a,b]of runs(sg,4)){if(b-a<6)continue;const A=s0+a,B=s0+b,vs=[];
+   for(let i=A;i<Math.min(A+Math.max(3,(B-A)>>1),B-3);i++){const dt=tr[i+3].t-tr[i].t;
+    if(dt>0&&dt<=0.2)vs.push(Math.hypot(P[i+3][0]-P[i][0],P[i+3][1]-P[i][1])/dt*3.6)}
+   if(vs.length<2)continue;vs.sort((p,q)=>p-q);
+   const sp=vs[Math.floor(vs.length*.75)]*(1+cf/100);if(sp<15||sp>260)continue;
+   const dir=P[B-1][1]-P[A][1]>0?1:-1,lo=A+Math.floor(.2*(B-A)),hi=A+Math.floor(.95*(B-A));let bo=null;
+   if(hi-lo>3){let j=lo;for(let i=lo;i<hi;i++)if(tr[i].y>tr[j].y)j=i;
+    if(j>lo&&j<hi-1){const[bx,by]=P[j];const m=dir>0?Math.min(bx,wd-bx,CL-by,by-NET):Math.min(bx,wd-bx,by,NET-by);bo={t:tr[j].t,bx,by,io:m>=0}}}
+   shots.push({t0:tr[A].t,t1:tr[B-1].t,sp,pl:dir>0?0:1,bo,ra:ri});rals[ri].n++}}
+ return{shots,rals}}
+
+// ---- Minifeld ----
+function mini(x,ox,oy,w,h,wd,dots){x.fillStyle='rgba(20,90,160,.8)';x.fillRect(ox,oy,w,h);x.strokeStyle='#fff';x.lineWidth=1.5;
+ const X=b=>ox+b/wd*w,Y=b=>oy+(1-b/CL)*h,ln=(a,b,c2,d)=>{x.beginPath();x.moveTo(X(a),Y(b));x.lineTo(X(c2),Y(d));x.stroke()};
+ x.strokeRect(ox,oy,w,h);ln(0,NET,wd,NET);ln(0,NET-6.4,wd,NET-6.4);ln(0,NET+6.4,wd,NET+6.4);ln(wd/2,NET-6.4,wd/2,NET+6.4);
+ if(wd>CWS+.1){ln(INSET,0,INSET,CL);ln(wd-INSET,0,wd-INSET,CL)}
+ for(const d of dots){x.fillStyle=d.pl?'#fa0':'#4df';x.strokeStyle='#000';x.beginPath();x.arc(Math.min(ox+w+8,Math.max(ox-8,X(d.bx))),Math.min(oy+h+8,Math.max(oy-8,Y(d.by))),5,0,7);x.fill();x.stroke()}}
+function txt(s,X,Y,sz,col){g.font='bold '+sz+'px sans-serif';g.lineWidth=sz/5;g.strokeStyle='#000';g.strokeText(s,X,Y);g.fillStyle=col;g.fillText(s,X,Y)}
+
+// ---- Pass 2: Video mit Overlay aufnehmen ----
+async function pass2(tr,shots,rals,wd){
+ const segs=[];let pe=0;rals.forEach(r=>{const a=Math.max(pe,r.a-1.5),b=r.b+1.5;segs.push([a,b]);pe=b});
+ const mt=MediaRecorder.isTypeSupported('video/webm;codecs=vp9')?'video/webm;codecs=vp9':'video/webm';
+ const rec=new MediaRecorder(c.captureStream(30),{mimeType:mt,videoBitsPerSecond:8e6}),ch=[];
+ rec.ondataavailable=e=>ch.push(e.data);rec.start(1000);
+ let ti=0,si=0,ai=0;const sum=[0,0],cnt=[0,0];
+ for(let k=0;k<segs.length;k++){const[a,b]=segs[k];rec.pause();await seek(a);rec.resume();v.playbackRate=1;await v.play();
+  await new Promise(done=>{const cb=(now,md)=>{const t=md.mediaTime;if(t>=b||v.ended){v.pause();return done()}
+   g.drawImage(v,0,0,W,Hh);
+   while(ti<tr.length-1&&tr[ti+1].t<=t)ti++;
+   g.lineCap='round';
+   for(let i=Math.max(1,ti-24);i<=ti;i++){if(tr[i].t-tr[i-1].t>0.15)continue;const al=1-(t-tr[i].t)/0.7;if(al<=0)continue;
+    g.strokeStyle='rgba(255,215,0,'+al*.35+')';g.lineWidth=4+12*al;g.beginPath();g.moveTo(tr[i-1].x,tr[i-1].y);g.lineTo(tr[i].x,tr[i].y);g.stroke();
+    g.strokeStyle='rgba(255,235,60,'+al+')';g.lineWidth=2+5*al;g.beginPath();g.moveTo(tr[i-1].x,tr[i-1].y);g.lineTo(tr[i].x,tr[i].y);g.stroke()}
+   while(si<shots.length&&shots[si].t1<t)si++;
+   while(ai<shots.length&&shots[ai].t1<=t){sum[shots[ai].pl]+=shots[ai].sp;cnt[shots[ai].pl]++;ai++}
+   const cur=shots[si]&&shots[si].t0<=t?shots[si]:null,bp=tr[ti];
+   if(cur&&bp&&t-bp.t<.25)txt(cur.sp.toFixed(0)+' km/h',Math.min(W-170,bp.x+14),Math.max(40,bp.y-16),34,'#ffe14a');
+   g.fillStyle='rgba(0,0,0,.55)';g.fillRect(10,10,300,86);
+   txt('Letzter Schlag: '+(cur?cur.sp.toFixed(0):(shots[Math.max(0,si-1)]||{sp:0}).sp.toFixed(0))+' km/h',20,38,22,'#fff');
+   txt('Ø vorne '+(cnt[0]?(sum[0]/cnt[0]).toFixed(0):'-')+'   Ø hinten '+(cnt[1]?(sum[1]/cnt[1]).toFixed(0):'-'),20,64,18,'#9df');
+   txt('Ballwechsel '+(k+1)+'/'+segs.length,20,88,16,'#ddd');
+   const mw=110,mh=238;mini(g,W-mw-14,14,mw,mh,wd,shots.filter(s=>s.ra==k&&s.bo&&s.bo.t<=t).map(s=>({bx:s.bo.bx,by:s.bo.by,pl:s.pl})));
+   $('pg').value=(k+(t-a)/(b-a))/segs.length;$('st').textContent='Video wird aufgenommen: Ballwechsel '+(k+1)+' von '+segs.length;
+   v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb)})}
+ rec.stop();await new Promise(r=>rec.onstop=r);return URL.createObjectURL(new Blob(ch,{type:'video/webm'}))}
+
+// ---- Start ----
+$('go').onclick=async()=>{
+ if(L.some(l=>l.length<2))return alert('Bitte erst alle 4 Linien setzen.');
+ const wd=$('sg').checked?CWS:CW,t0=+$('t0').value,t1=+$('t1').value,cf=+$('cf').value;
+ const cs=[isect(L[0],L[2]),isect(L[0],L[3]),isect(L[1],L[3]),isect(L[1],L[2])];
+ const h=homog(cs,[[0,0],[wd,0],[wd,CL],[0,CL]]);
+ try{await navigator.wakeLock.request('screen')}catch(e){}
+ $('go').disabled=true;$('res').innerHTML='';v.onseeked=null;
+ const tr=await pass1(h,cs,t0,t1,+$('pr').value);
+ const{shots,rals}=analyse(tr,h,cf,wd);
+ if(!shots.length){$('go').disabled=false;v.onseeked=draw;$('st').textContent='';$('res').innerHTML='<div class="card">Keine Schläge erkannt ('+tr.length+' Ballpunkte). Linien, Zeitbereich und Licht prüfen.</div>';return}
+ const url=await pass2(tr,shots,rals,wd);
+ $('go').disabled=false;v.onseeked=draw;$('st').textContent='Fertig.';show(shots,rals,wd,url)};
+
+function show(sh,rals,wd,url){
+ const st=[0,1].map(p=>{const a=sh.filter(s=>s.pl==p).map(s=>s.sp);return{n:a.length,avg:a.length?a.reduce((p,q)=>p+q)/a.length:0,max:a.length?Math.max(...a):0}});
+ const io=sh.filter(s=>s.bo),ins=io.filter(s=>s.bo.io).length,pc=io.length?Math.round(100*ins/io.length):0;
+ const nm=['Spieler vorne (nah an der Kamera)','Spieler hinten'],fast=sh.reduce((a,b)=>b.sp>a.sp?b:a);
+ const rl=rals.map(r=>r.n),avgR=rl.reduce((a,b)=>a+b,0)/rl.length;
+ $('res').innerHTML='<div class="card"><video src="'+url+'" controls style="width:100%"></video><a href="'+url+'" download="tennis_analyse.webm"><button>Video speichern</button></a><button id="csv">CSV speichern</button></div>'+
+ '<div class="row"><div class="card"><b>Auswertung</b><table><tr><th></th><th>Schläge</th><th>Ø km/h</th><th>Max</th></tr>'+
+ st.map((q,i)=>'<tr><td>'+nm[i]+'</td><td>'+q.n+'</td><td>'+q.avg.toFixed(0)+'</td><td>'+q.max.toFixed(0)+'</td></tr>').join('')+'</table>'+
+ '<p>Ballwechsel: '+rals.length+' (Ø '+avgR.toFixed(1)+' Schläge, längster '+Math.max(...rl)+')<br>Schnellster Schlag: '+fast.sp.toFixed(0)+' km/h bei '+fast.t0.toFixed(0)+' s'+
+ (io.length?'<br>Von '+io.length+' auswertbaren Bällen waren ca. '+pc+' % drin und ca. '+(100-pc)+' % aus.':'')+
+ '</p><small>Spielerzuordnung nach Kameraseite; bei Seitenwechsel tauschen die Zeilen die Spieler.</small></div>'+
+ '<div class="card"><b>Alle Aufkommpunkte</b> (blau: vorne schlägt, orange: hinten schlägt)<canvas id="mm" width="220" height="476" style="max-width:220px;margin:auto"></canvas></div></div>'+
+ '<div class="card" style="max-height:300px;overflow:auto"><table><tr><th>Zeit</th><th>Ballwechsel</th><th>Spieler</th><th>km/h</th></tr>'+
+ sh.map(s=>'<tr><td>'+s.t0.toFixed(1)+' s</td><td>'+(s.ra+1)+'</td><td>'+(s.pl?'hinten':'vorne')+'</td><td>'+s.sp.toFixed(0)+'</td></tr>').join('')+'</table></div>';
+ mini($('mm').getContext('2d'),6,6,208,464,wd,io.map(s=>({bx:s.bo.bx,by:s.bo.by,pl:s.pl})));
+ $('csv').onclick=()=>{const t='zeit_s;ballwechsel;spieler;kmh\n'+sh.map(s=>[s.t0.toFixed(2),s.ra+1,s.pl?'hinten':'vorne',s.sp.toFixed(1)].join(';')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv'}));a.download='tempo.csv';a.click()}}
+</script></body></html>
